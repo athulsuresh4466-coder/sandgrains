@@ -1,0 +1,610 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>Low-Cost Camera Sand Grain Size Mapper (Demo)</title>
+<style>
+  :root { --bg:#0b1020; --card:#11172c; --muted:#7b89b6; --accent:#7cf; --text:#e8eeff; --ok:#38d39f; --warn:#ffcc66; }
+  * { box-sizing: border-box; }
+  body { margin:0; font-family: ui-sans-serif, system-ui, -apple-system, Segoe UI, Roboto, "Helvetica Neue", Arial, "Noto Sans", "Liberation Sans", sans-serif;
+         background: radial-gradient(1200px 700px at 10% -10%, #162047 0%, #0b1020 60%), var(--bg); color: var(--text);}
+  header { padding: 18px 20px; border-bottom: 1px solid #1e2646; position: sticky; top:0; background: #0b1020cc; backdrop-filter: blur(6px); }
+  header h1 { margin:0; font-size: 20px; letter-spacing:.3px; }
+  .wrap { max-width: 1200px; margin: 24px auto; padding: 0 16px 40px; display: grid; grid-template-columns: 1.1fr .9fr; gap: 18px; }
+  .card { background: linear-gradient(180deg, #11172c, #0f1629); border: 1px solid #1f294a; border-radius: 16px; box-shadow: 0 10px 30px rgba(0,0,0,.25); }
+  .card h2 { margin:0; font-size: 16px; color: #cfe1ff; padding: 14px 16px; border-bottom:1px solid #1e2646; }
+  .card .body { padding: 14px 16px 16px; }
+  .row { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  label { font-size: 12px; color: var(--muted); display:block; margin-bottom:6px; }
+  input[type="file"], input[type="number"], input[type="text"], button, select {
+    width: 100%; padding: 10px 12px; border-radius: 12px; border: 1px solid #243055; background:#0c1430; color: var(--text);
+  }
+  input[type="number"]::placeholder, input[type="text"]::placeholder { color:#6c78a8; }
+  button { cursor: pointer; transition: transform .04s ease, box-shadow .2s ease, border-color .2s ease; }
+  button.primary { background: linear-gradient(180deg, #1d6cff, #1051d8); border-color: #2b64ff; }
+  button.ghost { background: #0c1430; }
+  button:hover { transform: translateY(-1px); }
+  .hint { font-size: 12px; color: var(--muted); margin-top: 8px;}
+  canvas, .imgStage { width: 100%; background: #0a1128; border:1px dashed #27345f; border-radius: 12px; display:block; max-height:70vh; }
+  .metric { display:flex; justify-content: space-between; padding: 8px 0; border-bottom:1px dashed #22305b; font-size:14px;}
+  .metric:last-child { border-bottom: none; }
+  .pill { display:inline-block; padding: 2px 8px; font-size: 12px; border-radius: 999px; border:1px solid #27407a; color:#b9c9ff;}
+  .ok { color: var(--ok); }
+  .warn { color: var(--warn); }
+  .toolbar { display:flex; gap:8px; flex-wrap: wrap; align-items: center; }
+  .legend { font-size:12px; color:#9db2ff; }
+  .hr { height:1px; background:#1b2446; margin:12px 0; }
+  .grid2 { display:grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+  .footer { text-align:center; font-size: 12px; color:#8aa0e0; opacity:.8; margin-top:14px;}
+  .badge { font-size: 11px; padding:2px 6px; border:1px solid #2a3a6b; border-radius:999px; }
+  .small { font-size: 11px; color:#9cb1ff;}
+</style>
+</head>
+<body>
+  <header>
+    <h1>📷 Sand Grain Size Mapper — Browser Demo (no libraries)</h1>
+  </header>
+
+  <div class="wrap">
+    <!-- Left: Image & Calibration & Segmentation -->
+    <section class="card">
+      <h2>1) Image • Calibration • Segmentation</h2>
+      <div class="body">
+        <div class="row">
+          <div>
+            <label>Upload sand photo (with a known scale in view)</label>
+            <input type="file" id="imgInput" accept="image/*">
+          </div>
+          <div>
+            <label>Known scale length (mm) for your drawn line</label>
+            <input type="number" id="knownMM" value="50" min="1" step="0.1">
+          </div>
+        </div>
+
+        <div class="hint">Tip: include a small ruler or a printed 50 mm mark in your photo. Draw over it to calibrate.</div>
+        <div class="hr"></div>
+
+        <div class="toolbar">
+          <button id="modeCal" class="primary">Draw calibration line</button>
+          <button id="modeCrop" class="ghost">Draw ROI crop</button>
+          <span class="legend">Click-drag on image • <span class="badge">ESC</span> to cancel</span>
+        </div>
+
+        <canvas id="stage" class="imgStage" width="1000" height="700"></canvas>
+
+        <div class="grid2" style="margin-top:10px;">
+          <div>
+            <div class="metric"><span>Calibration (px length):</span><strong id="pxLen">–</strong></div>
+            <div class="metric"><span>Scale (mm / px):</span><strong id="mmPerPx">–</strong></div>
+          </div>
+          <div>
+            <label>Segmentation options</label>
+            <div class="row">
+              <div><input type="number" id="minAreaPx" value="30" min="0" step="1"><div class="small">Min area (px)</div></div>
+              <div><input type="number" id="blurK" value="1" min="0" step="1"><div class="small">Blur radius (px, 0–3)</div></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="toolbar" style="margin-top:10px;">
+          <button id="btnSegment" class="primary">Segment & Measure</button>
+          <button id="btnReset" class="ghost">Reset</button>
+          <span class="hint">Algorithm: grayscale → (optional) blur → Otsu threshold → morph cleanup → connected components.</span>
+        </div>
+
+      </div>
+    </section>
+
+    <!-- Right: Results & Histogram -->
+    <section class="card">
+      <h2>2) Results & Export</h2>
+      <div class="body">
+        <div class="metric"><span>Particles detected</span><strong id="mCount">–</strong></div>
+        <div class="metric"><span>Mean ECD (mm)</span><strong id="mMean">–</strong></div>
+        <div class="metric"><span>Median / D50 (mm)</span><strong id="mMedian">–</strong></div>
+        <div class="metric"><span>p10 / p90 (mm)</span><strong id="mP10P90">–</strong></div>
+        <div class="metric"><span>Warning</span><strong id="mWarn" class="warn">–</strong></div>
+
+        <div class="hr"></div>
+        <label>Histogram (grain ECD in mm)</label>
+        <canvas id="hist" width="600" height="220"></canvas>
+
+        <div class="hr"></div>
+        <div class="row">
+          <button id="btnDownloadCSV" class="ghost">Download CSV (per grain)</button>
+          <button id="btnDownloadMask" class="ghost">Download Labeled Image</button>
+        </div>
+
+        <div class="footer">This is a simplified demo. For wet sand / overlapping grains, expect under-segmentation. Use uniform lighting.</div>
+      </div>
+    </section>
+  </div>
+
+<script>
+/* ===== Utility funcs ===== */
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+function dist(a,b){ const dx=a.x-b.x, dy=a.y-b.y; return Math.hypot(dx,dy); }
+function toGray(r,g,b){ return (0.2126*r + 0.7152*g + 0.0722*b) | 0; }
+
+/* ===== Canvas stage & drawing ===== */
+const stage = document.getElementById('stage');
+const ctx = stage.getContext('2d');
+let img = new Image();
+let imgBitmap = null;
+let imageLoaded = false;
+let view = { w:0, h:0, offX:0, offY:0, scale:1 };
+
+let mode = 'cal'; // 'cal' | 'crop' | 'none'
+let dragStart = null, dragEnd = null;
+let cropRect = null;
+
+const pxLenEl = document.getElementById('pxLen');
+const mmPerPxEl = document.getElementById('mmPerPx');
+const knownMMEl = document.getElementById('knownMM');
+const minAreaPxEl = document.getElementById('minAreaPx');
+const blurKEl = document.getElementById('blurK');
+
+let pxLen = null; // calibration length in pixels
+let mmPerPx = null;
+
+function setMode(m){
+  mode = m;
+  dragStart = dragEnd = null;
+  stage.style.cursor = m==='cal' || m==='crop' ? 'crosshair' : 'default';
+  document.getElementById('modeCal').className = m==='cal' ? 'primary' : 'ghost';
+  document.getElementById('modeCrop').className = m==='crop' ? 'primary' : 'ghost';
+}
+document.getElementById('modeCal').onclick = () => setMode('cal');
+document.getElementById('modeCrop').onclick = () => setMode('crop');
+
+document.addEventListener('keydown', (e)=>{ if(e.key==='Escape'){ dragStart=dragEnd=null; draw(); }});
+
+function fitImageToCanvas(w, h){
+  const pad = 10, cw = stage.width - pad*2, ch = stage.height - pad*2;
+  const s = Math.min(cw / w, ch / h);
+  view.scale = s; view.w = w*s; view.h = h*s;
+  view.offX = (stage.width - view.w)/2; view.offY = (stage.height - view.h)/2;
+}
+
+function imgToCanvasXY(ix, iy){
+  return { x: view.offX + ix * view.scale, y: view.offY + iy * view.scale };
+}
+function canvasToImgXY(cx, cy){
+  return { x: (cx - view.offX)/view.scale, y: (cy - view.offY)/view.scale };
+}
+
+function draw(){
+  ctx.clearRect(0,0,stage.width,stage.height);
+  if(imageLoaded){
+    ctx.drawImage(imgBitmap, 0, 0, img.width, img.height, view.offX, view.offY, view.w, view.h);
+  } else {
+    ctx.fillStyle = '#0a1128';
+    ctx.fillRect(0,0,stage.width,stage.height);
+  }
+  // Crop rect
+  if(cropRect){
+    const a = imgToCanvasXY(cropRect.x, cropRect.y);
+    const b = imgToCanvasXY(cropRect.x+cropRect.w, cropRect.y+cropRect.h);
+    ctx.save();
+    ctx.strokeStyle = '#7cf';
+    ctx.setLineDash([6,4]);
+    ctx.lineWidth = 2;
+    ctx.strokeRect(a.x, a.y, b.x-a.x, b.y-a.y);
+    ctx.restore();
+  }
+  // Dragging overlay
+  if(dragStart && dragEnd){
+    ctx.save();
+    ctx.strokeStyle = mode==='cal' ? '#7cffc7' : '#7cf';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(dragStart.x, dragStart.y);
+    ctx.lineTo(dragEnd.x, dragEnd.y);
+    ctx.stroke();
+    // length label
+    const L = Math.hypot(dragEnd.x-dragStart.x, dragEnd.y-dragStart.y);
+    ctx.fillStyle = '#cfe1ff';
+    ctx.font = '12px sans-serif';
+    ctx.fillText(L.toFixed(1)+' px', (dragStart.x+dragEnd.x)/2+6, (dragStart.y+dragEnd.y)/2-6);
+    ctx.restore();
+  }
+}
+
+stage.addEventListener('mousedown', (e)=>{
+  if(!imageLoaded) return;
+  const rect = stage.getBoundingClientRect();
+  dragStart = { x: e.clientX-rect.left, y: e.clientY-rect.top };
+  dragEnd = {...dragStart};
+  draw();
+});
+stage.addEventListener('mousemove', (e)=>{
+  if(!dragStart) return;
+  const rect = stage.getBoundingClientRect();
+  dragEnd = { x: e.clientX-rect.left, y: e.clientY-rect.top };
+  draw();
+});
+stage.addEventListener('mouseup', ()=>{
+  if(!dragStart || !dragEnd) return;
+  if(mode==='cal'){
+    pxLen = dist(dragStart, dragEnd) / view.scale; // convert to image px
+    const known = parseFloat(knownMMEl.value);
+    if(known>0){ mmPerPx = known / pxLen; }
+    pxLenEl.textContent = pxLen ? pxLen.toFixed(2) : '–';
+    mmPerPxEl.textContent = mmPerPx ? mmPerPx.toFixed(5) : '–';
+  } else if(mode==='crop'){
+    const a = canvasToImgXY(dragStart.x, dragStart.y);
+    const b = canvasToImgXY(dragEnd.x, dragEnd.y);
+    cropRect = { x: Math.min(a.x,b.x)|0, y: Math.min(a.y,b.y)|0,
+                 w: Math.abs(a.x-b.x)|0, h: Math.abs(a.y-b.y)|0 };
+    // Minimal crop size
+    if(cropRect.w<10 || cropRect.h<10) cropRect = null;
+  }
+  dragStart = dragEnd = null;
+  draw();
+});
+
+/* ===== Image load ===== */
+document.getElementById('imgInput').addEventListener('change', async (e)=>{
+  const file = e.target.files[0];
+  if(!file) return;
+  const url = URL.createObjectURL(file);
+  img = new Image();
+  img.onload = async ()=>{
+    imageLoaded = true;
+    imgBitmap = await createImageBitmap(img);
+    fitImageToCanvas(img.width, img.height);
+    pxLen = mmPerPx = null;
+    pxLenEl.textContent = '–';
+    mmPerPxEl.textContent = '–';
+    cropRect = null;
+    draw();
+  };
+  img.src = url;
+});
+
+/* ===== Processing ===== */
+function getImageDataROI(){
+  const rx = cropRect ? cropRect.x : 0, ry = cropRect ? cropRect.y : 0;
+  const rw = cropRect ? cropRect.w : img.width, rh = cropRect ? cropRect.h : img.height;
+  const offCanvas = new OffscreenCanvas(rw, rh);
+  const octx = offCanvas.getContext('2d');
+  octx.drawImage(imgBitmap, rx, ry, rw, rh, 0, 0, rw, rh);
+  return octx.getImageData(0,0,rw,rh);
+}
+
+// simple box blur radius r (r<=3 for speed)
+function boxBlurGray(gray, w, h, r){
+  if(r<=0) return gray;
+  const out = new Uint8ClampedArray(gray.length);
+  const tmp = new Uint16Array(gray.length);
+  // horizontal
+  for(let y=0;y<h;y++){
+    let sum=0;
+    for(let x=-r;x<=r;x++){ sum += gray[y*w + clamp(x,0,w-1)]; }
+    for(let x=0;x<w;x++){
+      tmp[y*w+x] = sum/(2*r+1);
+      const x1 = x-r, x2 = x+r+1;
+      sum += gray[y*w + clamp(x2,0,w-1)] - gray[y*w + clamp(x1,0,w-1)];
+    }
+  }
+  // vertical
+  for(let x=0;x<w;x++){
+    let sum=0;
+    for(let y=-r;y<=r;y++){ sum += tmp[clamp(y,0,h-1)*w + x]; }
+    for(let y=0;y<h;y++){
+      out[y*w+x] = (sum/(2*r+1))|0;
+      const y1 = y-r, y2 = y+r+1;
+      sum += tmp[clamp(y2,0,h-1)*w + x] - tmp[clamp(y1,0,h-1)*w + x];
+    }
+  }
+  return out;
+}
+
+// Otsu global threshold
+function otsuThreshold(hist, total){
+  let sum=0; for(let i=0;i<256;i++) sum += i*hist[i];
+  let sumB=0, wB=0, wF=0, varMax=0, th=0;
+  for(let t=0;t<256;t++){
+    wB += hist[t];
+    if(wB===0) continue;
+    wF = total - wB; if(wF===0) break;
+    sumB += t*hist[t];
+    const mB = sumB / wB, mF = (sum - sumB) / wF;
+    const between = wB*wF*(mB-mF)*(mB-mF);
+    if(between>varMax){ varMax=between; th=t; }
+  }
+  return th;
+}
+
+function morphOpenClose(bin, w, h){
+  // 3x3 open then close
+  const er = new Uint8ClampedArray(bin.length);
+  const dl = new Uint8ClampedArray(bin.length);
+  // erode
+  for(let y=1;y<h-1;y++){
+    for(let x=1;x<w-1;x++){
+      let ok=255;
+      for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
+        if(bin[(y+j)*w + (x+i)]===0){ ok=0; break; }
+      }
+      er[y*w+x]=ok;
+    }
+  }
+  // dilate
+  for(let y=1;y<h-1;y++){
+    for(let x=1;x<w-1;x++){
+      let on=0;
+      for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
+        if(er[(y+j)*w + (x+i)]>0){ on=255; break; }
+      }
+      dl[y*w+x]=on;
+    }
+  }
+  // close (dilate then erode)
+  const dl2 = new Uint8ClampedArray(bin.length);
+  const er2 = new Uint8ClampedArray(bin.length);
+  // dilate
+  for(let y=1;y<h-1;y++){
+    for(let x=1;x<w-1;x++){
+      let on=0;
+      for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
+        if(dl[(y+j)*w + (x+i)]>0){ on=255; break; }
+      }
+      dl2[y*w+x]=on;
+    }
+  }
+  // erode
+  for(let y=1;y<h-1;y++){
+    for(let x=1;x<w-1;x++){
+      let ok=255;
+      for(let j=-1;j<=1;j++)for(let i=-1;i<=1;i++){
+        if(dl2[(y+j)*w + (x+i)]===0){ ok=0; break; }
+      }
+      er2[y*w+x]=ok;
+    }
+  }
+  return er2;
+}
+
+// Connected components (two-pass, 4-neighbor)
+function connectedComponents(bin, w, h, minArea){
+  const labels = new Int32Array(w*h);
+  let next = 1;
+  const uf = []; // union-find parents
+  uf[0]=0;
+  function find(a){ while(uf[a]!==a){ uf[a]=uf[uf[a]]; a=uf[a]; } return a; }
+  function union(a,b){ a=find(a); b=find(b); if(a!==b) uf[b]=a; }
+
+  // First pass
+  for(let y=0;y<h;y++){
+    for(let x=0;x<w;x++){
+      const i=y*w+x;
+      if(bin[i]===0){ labels[i]=0; continue; }
+      const up = y>0 ? labels[(y-1)*w+x] : 0;
+      const left = x>0 ? labels[y*w+(x-1)] : 0;
+      if(up===0 && left===0){
+        labels[i]=next; uf[next]=next; next++;
+      } else if(up!==0 && left===0){
+        labels[i]=up;
+      } else if(up===0 && left!==0){
+        labels[i]=left;
+      } else {
+        labels[i]=Math.min(up,left);
+        if(up!==left) union(up,left);
+      }
+    }
+  }
+  // Relabel
+  const map = {};
+  let run=1;
+  const areas = [];
+  for(let i=0;i<labels.length;i++){
+    const lb = labels[i];
+    if(lb===0){ continue; }
+    const root = find(lb);
+    if(map[root]===undefined){ map[root]=run++; areas[map[root]]=0; }
+    labels[i]=map[root];
+    areas[labels[i]] = (areas[labels[i]]||0)+1;
+  }
+  // Filter by min area
+  const keep = new Uint8Array(run);
+  for(let k=1;k<run;k++){ if((areas[k]||0) >= minArea) keep[k]=1; }
+  for(let i=0;i<labels.length;i++){ if(labels[i] && !keep[labels[i]]) labels[i]=0; }
+  return { labels, count: keep.reduce((a,b)=>a+b,0), areas };
+}
+
+function renderLabeledPNG(labels, w, h){
+  const out = new ImageData(w,h);
+  for(let i=0;i<labels.length;i++){
+    const lb = labels[i];
+    let r=0,g=0,b=0,a=255;
+    if(lb){
+      // simple hash coloring
+      r = (lb*97)%256; g=(lb*57)%256; b=(lb*177)%256;
+    } else { r=g=b=0; a=255; }
+    out.data[i*4+0]=r; out.data[i*4+1]=g; out.data[i*4+2]=b; out.data[i*4+3]=a;
+  }
+  const oc = new OffscreenCanvas(w,h), octx = oc.getContext('2d');
+  octx.putImageData(out,0,0);
+  return oc.convertToBlob({type:'image/png'});
+}
+
+/* ===== Histogram drawing ===== */
+const histCanvas = document.getElementById('hist');
+const hctx = histCanvas.getContext('2d');
+function drawHistogram(valuesMM){
+  hctx.clearRect(0,0,histCanvas.width,histCanvas.height);
+  if(!valuesMM || valuesMM.length===0){
+    hctx.fillStyle='#9cb1ff'; hctx.fillText('No data yet', 10, 20); return;
+  }
+  // Freedman–Diaconis bin width
+  const sorted=[...valuesMM].sort((a,b)=>a-b);
+  const q1 = sorted[Math.floor(0.25*(sorted.length-1))];
+  const q3 = sorted[Math.floor(0.75*(sorted.length-1))];
+  const iqr = Math.max(1e-9, q3 - q1);
+  const binW = Math.max( (2*iqr)/Math.cbrt(sorted.length), 0.01);
+  const min = sorted[0], max = sorted[sorted.length-1];
+  const bins = Math.max(5, Math.min(40, Math.ceil((max-min)/binW)));
+  const counts = new Array(bins).fill(0);
+  for(const v of sorted){
+    const idx = Math.min(bins-1, Math.floor((v-min)/(max-min+1e-9)*bins));
+    counts[idx]++;
+  }
+  const W = histCanvas.width, H = histCanvas.height, pad=28;
+  const bw = (W - pad*2) / bins;
+  const maxC = Math.max(...counts);
+  // axes
+  hctx.strokeStyle='#37508e'; hctx.lineWidth=1;
+  hctx.beginPath(); hctx.moveTo(pad, H-pad); hctx.lineTo(W-pad, H-pad); hctx.moveTo(pad, H-pad); hctx.lineTo(pad, pad); hctx.stroke();
+  // bars
+  for(let i=0;i<bins;i++){
+    const x = pad + i*bw, y = H-pad - (counts[i]/maxC)*(H-2*pad);
+    hctx.fillStyle='#6aa7ff';
+    hctx.fillRect(x, y, Math.max(1,bw-2), H-pad - y);
+  }
+  // x ticks
+  hctx.fillStyle='#9cb1ff'; hctx.font='11px sans-serif';
+  const ticks=6;
+  for(let t=0;t<=ticks;t++){
+    const xx = pad + t*(W-2*pad)/ticks;
+    const val = (min + t*(max-min)/ticks).toFixed(2);
+    hctx.fillText(val, xx-10, H-6);
+  }
+}
+
+/* ===== Main: Segment & Measure ===== */
+let lastLabels = null, lastROI = null, lastAreas = null, lastMM = null;
+
+function setMetric(id, val){ document.getElementById(id).textContent = val; }
+
+document.getElementById('btnSegment').addEventListener('click', ()=>{
+  if(!imageLoaded){ alert('Upload an image first.'); return; }
+  if(!mmPerPx){ alert('Draw a calibration line and set known mm.'); return; }
+  const minArea = parseInt(minAreaPxEl.value)||0;
+  const blurR = clamp(parseInt(blurKEl.value)||0, 0, 3);
+
+  const imgData = getImageDataROI();
+  const {width:w, height:h, data} = imgData;
+  lastROI = {w,h};
+
+  // Grayscale
+  const gray = new Uint8ClampedArray(w*h);
+  for(let i=0, j=0;i<data.length;i+=4, j++){
+    gray[j] = toGray(data[i], data[i+1], data[i+2]);
+  }
+  const blurred = boxBlurGray(gray, w, h, blurR);
+
+  // Histogram + Otsu
+  const hist = new Uint32Array(256);
+  for(let i=0;i<blurred.length;i++) hist[blurred[i]]++;
+  const th = otsuThreshold(hist, blurred.length);
+
+  // Binary (assuming grains are darker than background; invert if needed)
+  // Decide polarity by comparing mean below/above threshold
+  let sumLo=0,cLo=0,sumHi=0,cHi=0;
+  for(let i=0;i<blurred.length;i++){
+    if(blurred[i] <= th){ sumLo+=blurred[i]; cLo++; } else { sumHi+=blurred[i]; cHi++; }
+  }
+  const meanLo=sumLo/Math.max(1,cLo), meanHi=sumHi/Math.max(1,cHi);
+  const grainsAreDark = meanLo < meanHi; // typical for well-lit images
+  const bin = new Uint8ClampedArray(w*h);
+  for(let i=0;i<blurred.length;i++){
+    const isGrain = grainsAreDark ? (blurred[i] <= th) : (blurred[i] >= th);
+    bin[i] = isGrain ? 255 : 0;
+  }
+
+  // Morph cleanup
+  const clean = morphOpenClose(bin, w, h);
+
+  // Connected components
+  const cc = connectedComponents(clean, w, h, minArea);
+  lastLabels = cc.labels;
+  lastAreas = cc.areas;
+
+  // Areas to ECD mm
+  const mmpp = mmPerPx;
+  const ecds = [];
+  for(let k=1;k<cc.areas.length;k++){
+    const apx = cc.areas[k]||0;
+    if(apx < minArea) continue;
+    const areaMM2 = apx * mmpp * mmpp;
+    const ecd = Math.sqrt(4*areaMM2/Math.PI);
+    ecds.push(ecd);
+  }
+  lastMM = ecds;
+
+  // Stats
+  const n = ecds.length;
+  const sorted = ecds.slice().sort((a,b)=>a-b);
+  const mean = n? (ecds.reduce((a,b)=>a+b,0)/n) : 0;
+  const med = n? (sorted[Math.floor(n/2)]) : 0;
+  const p10 = n? (sorted[Math.floor(n*0.10)]) : 0;
+  const p90 = n? (sorted[Math.floor(n*0.90)]) : 0;
+
+  setMetric('mCount', n || '0');
+  setMetric('mMean', n? mean.toFixed(3) : '–');
+  setMetric('mMedian', n? med.toFixed(3) : '–');
+  setMetric('mP10P90', n? `${p10.toFixed(3)} / ${p90.toFixed(3)}` : '–');
+
+  // Warnings
+  let warn = '–';
+  if(n<30) warn = 'Few particles detected — results may be noisy.';
+  if(!grainsAreDark) warn += ' (Auto-polarity flipped)';
+  setMetric('mWarn', warn);
+
+  // Draw histogram
+  drawHistogram(ecds);
+
+  // Overlay quick preview of ROI on main canvas
+  draw();
+  if(cropRect){
+    const a = imgToCanvasXY(cropRect.x, cropRect.y);
+    const b = imgToCanvasXY(cropRect.x+cropRect.w, cropRect.y+cropRect.h);
+    ctx.save(); ctx.strokeStyle='#38d39f'; ctx.lineWidth=2; ctx.setLineDash([3,3]); ctx.strokeRect(a.x,a.y,b.x-a.x,b.y-a.y); ctx.restore();
+  }
+});
+
+document.getElementById('btnReset').addEventListener('click', ()=>{
+  pxLen = mmPerPx = null; cropRect = null; lastLabels = lastROI = lastAreas = lastMM = null;
+  pxLenEl.textContent = '–'; mmPerPxEl.textContent='–';
+  document.getElementById('mCount').textContent='–';
+  document.getElementById('mMean').textContent='–';
+  document.getElementById('mMedian').textContent='–';
+  document.getElementById('mP10P90').textContent='–';
+  document.getElementById('mWarn').textContent='–';
+  hctx.clearRect(0,0,histCanvas.width,histCanvas.height);
+  draw();
+});
+
+/* ===== Downloads ===== */
+function download(filename, blob){
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url; a.download = filename; a.click();
+  setTimeout(()=>URL.revokeObjectURL(url), 2000);
+}
+document.getElementById('btnDownloadCSV').addEventListener('click', ()=>{
+  if(!lastMM){ alert('Run segmentation first.'); return; }
+  let csv = 'id,area_px,ECD_mm\n';
+  let id=1;
+  for(let k=1;k<lastAreas.length;k++){
+    const apx = lastAreas[k]||0;
+    if(apx<=0) continue;
+    const areaMM2 = apx * mmPerPx * mmPerPx;
+    const ecd = Math.sqrt(4*areaMM2/Math.PI);
+    csv += `${id++},${apx},${ecd.toFixed(6)}\n`;
+  }
+  download('grain_sizes.csv', new Blob([csv], {type:'text/csv'}));
+});
+document.getElementById('btnDownloadMask').addEventListener('click', async ()=>{
+  if(!lastLabels || !lastROI){ alert('Run segmentation first.'); return; }
+  const blob = await renderLabeledPNG(lastLabels, lastROI.w, lastROI.h);
+  download('labeled.png', blob);
+});
+
+/* ===== Init blank ===== */
+draw();
+</script>
+</body>
+</html>
